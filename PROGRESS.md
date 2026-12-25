@@ -26,3 +26,10 @@ All six reported defects have been fixed with regression coverage. Added forward
 - Added migrations `006_lead_delivery_state.sql`, `007_digest_runs.sql`, and `008_outbox_idempotency.sql`; final migration check reports no pending work.
 - Added opt-in `limit`/`offset` pagination without changing the default leads-list response.
 - Final verification: 20 tests passed, a fresh temporary seed produced 5 users/400 leads/399 notes with populated note content, production build passed, and npm audit found 0 vulnerabilities.
+
+## Scheduler follow-up
+
+- Added `DIGEST_SCHEDULER_SECRET` authentication for automated digest requests. Manual dashboard digest runs remain admin-only and use a separate per-day run type.
+- Added migration `009_digest_run_types.sql` to preserve existing automatic-run history while allowing one manual run per IST day.
+- Digest regression coverage now forces both UTC and Asia/Kolkata runtimes; all 20 tests pass.
+- Documented retry, historical-delivery, corrected-submission, and frontend-pagination limitations in `INCIDENTS.md`.

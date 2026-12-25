@@ -1,12 +1,12 @@
 # Lead Desk incident fixes
 
-## 1. Missing late-night leads
+## 1. Missing early-morning IST leads
 
-- **Symptom:** The daily summary omitted leads submitted late in the prior IST day.
+- **Symptom:** The daily summary omitted leads submitted between 12:00 AM and 5:29:59 AM IST.
 - **Investigation and root cause:** `digestWindow` constructed its start time without an offset, while its end time used `+05:30`. In the UTC-based server runtime, `YYYY-MM-DDT00:00:00` meant UTC midnight instead of IST midnight. The correct window starts at 18:30 UTC on the previous calendar day, so leads from 12:00 AM through 5:29:59 AM IST were excluded by the original query.
 - **Files/functions:** `server/lib/digest.js`, new `server/lib/time.js`.
 - **Solution:** `istDayWindow` now creates both bounds at IST midnight and uses an exclusive next-midnight end boundary. The digest uses yesterday's shared window.
-- **Regression/verification:** `daily digest uses exact IST start and end boundaries when the server runs in UTC` covers the exact start, early-morning, final-millisecond, and next-day boundaries; passes.
+- **Regression/verification:** `daily digest uses exact IST boundaries under UTC and Asia/Kolkata runtimes` starts child Node runtimes with each timezone and covers the exact start, early-morning, final-millisecond, and next-day boundaries. The original implementation fails the forced-UTC branch.
 
 ## 2. Today's counter resetting
 
@@ -51,10 +51,18 @@
 ## Follow-up hardening
 
 - **Fresh seed notes:** `seed.js` now writes both legacy `body` and application-read `content`; `fresh migrations and seed produce notes visible through the API` passes.
-- **Digest authorization:** `POST /api/internal/digest` now requires an authenticated admin and records a daily run in `digest_runs`, preventing repeated generation. `digest endpoint requires an admin and only runs once per day` passes.
+- **Digest authorization:** `POST /api/internal/digest` accepts either the server-only `x-digest-scheduler-secret` or a signed-in demo admin. `digest_runs` now keys by date and run type, so one scheduled run and one manual admin run are allowed per IST day. `digest endpoint separates scheduler and manual admin runs` passes.
 - **Input and list safety:** lead and note fields reject invalid types with 400 responses. Optional `limit` (1–100) and `offset` pagination preserve the legacy unpaginated response by default.
 - **Migration reliability:** the runner uses `BEGIN IMMEDIATE` with a SQLite busy timeout, and reloads migration state inside the lock. `concurrent migration processes apply each migration only once` passes.
 
 ## Final verification
 
 `npm.cmd test`: 20 passed, 0 failed. Fresh seeding produced 5 users, 400 leads, and 399 notes with non-empty `content`; migrations had no pending work; the production build passed; and `npm audit --omit=dev --audit-level=high` found 0 vulnerabilities.
+
+## Known limitations
+
+- A 503 after a thank-you mail failure means the lead was saved but delivery is not background-queued; the client must retry the same unchanged submission ID. The prior wording that delivery “will retry” was misleading.
+- Reusing that submission ID with edited details, including after a failed delivery, returns 409. The user must intentionally submit a new ID for a corrected enquiry.
+- Migration `006` initializes delivery state as NULL for historical leads. A replay of a historical submission ID can therefore trigger a thank-you delivery because prior delivery history was not stored.
+- The API supports optional `limit`/`offset`, but the current frontend does not send pagination parameters and still renders the default full list.
+- The scheduler secret protects automated calls, but the development `x-user-id` selector remains a demo-only identity mechanism and must be replaced by real authentication in production.

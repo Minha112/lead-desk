@@ -1,4 +1,5 @@
 import express from 'express';
+import { timingSafeEqual } from 'node:crypto';
 import { createMailer } from './lib/mailer.js';
 import { leadScope } from './lib/access.js';
 import { digestWindow, runDigest } from './lib/digest.js';
@@ -6,7 +7,7 @@ import { istDayWindow } from './lib/time.js';
 
 const TEAMS = ['sales', 'accounts'];
 
-export function createApp({ db, mailer = createMailer(db), clock = () => new Date() } = {}) {
+export function createApp({ db, mailer = createMailer(db), clock = () => new Date(), schedulerSecret = process.env.DIGEST_SCHEDULER_SECRET } = {}) {
   const app = express();
   app.use(express.json());
 
@@ -23,9 +24,12 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
     next();
   }
 
-  function requireAdmin(req, res, next) {
-    if (req.user.role !== 'admin') return res.status(403).json({ error: 'Admin access required' });
-    next();
+  function schedulerIsAuthorized(req) {
+    const supplied = req.get('x-digest-scheduler-secret');
+    if (!schedulerSecret || !supplied) return false;
+    const expected = Buffer.from(schedulerSecret);
+    const actual = Buffer.from(supplied);
+    return expected.length === actual.length && timingSafeEqual(expected, actual);
   }
 
   function leadInput(body) {
@@ -170,15 +174,21 @@ export function createApp({ db, mailer = createMailer(db), clock = () => new Dat
     res.status(201).json({ id: Number(result.lastInsertRowid) });
   });
 
-  // Called by the scheduler every morning at 9:00 AM IST.
-  app.post('/api/internal/digest', requireUser, requireAdmin, async (req, res) => {
+  // Called by the scheduler every morning at 9:00 AM IST, or manually by an admin.
+  app.post('/api/internal/digest', async (req, res) => {
+    const runType = schedulerIsAuthorized(req) ? 'scheduled' : 'manual';
+    if (runType === 'manual') {
+      const user = currentUser(req);
+      if (!user) return res.status(401).json({ error: 'Scheduler secret or admin sign-in required' });
+      if (user.role !== 'admin') return res.status(403).json({ error: 'Admin access required' });
+    }
     const { ymd } = digestWindow(clock());
-    const claimed = db.prepare('INSERT OR IGNORE INTO digest_runs (run_date) VALUES (?)').run(ymd);
-    if (claimed.changes === 0) return res.status(409).json({ error: 'Digest already generated for this day' });
+    const claimed = db.prepare('INSERT OR IGNORE INTO digest_runs (run_date, run_type) VALUES (?, ?)').run(ymd, runType);
+    if (claimed.changes === 0) return res.status(409).json({ error: `${runType === 'scheduled' ? 'Scheduled' : 'Manual'} digest already generated for this day` });
     try {
       res.json(await runDigest(db, mailer, clock()));
     } catch (err) {
-      db.prepare('DELETE FROM digest_runs WHERE run_date = ?').run(ymd);
+      db.prepare('DELETE FROM digest_runs WHERE run_date = ? AND run_type = ?').run(ymd, runType);
       throw err;
     }
   });

@@ -75,6 +75,7 @@ Add a new numbered file to `server/migrations/`. The runner records each applied
 - Lambda runs several copies of the API at the same time and routes each request to any of them. Copies that sit idle are frozen and later shut down.
 - The database is a hosted SQLite service. Every query is a network round trip of about 10 ms.
 - A scheduler calls `POST /api/internal/digest` every day at 9:00 AM IST.
-- The digest endpoint requires an admin user (`x-user-id` in this demo) and allows one run per IST day.
+- Configure a high-entropy `DIGEST_SCHEDULER_SECRET` in the API runtime and scheduler only. The scheduler must send it in the `x-digest-scheduler-secret` header when calling `POST /api/internal/digest`. Do not use a `VITE_` environment variable or expose this secret to browser clients.
+- Scheduler runs are limited to one per IST day. The dashboard's manual action remains available once per IST day to an admin selected through the demo's `x-user-id` header, even after the scheduler has run.
+- Production initially applied migrations `001` through `003`; migrations `004` through `009` are part of this release and should be applied before serving traffic.
 - The enquiry form is embedded on several client websites. Mobile users on slow connections often tap Send more than once.
-- Migrations `001` to `003` have all been applied in production.

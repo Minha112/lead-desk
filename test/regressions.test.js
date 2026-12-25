@@ -5,7 +5,6 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { openDb, migrate } from '../server/db.js';
-import { runDigest } from '../server/lib/digest.js';
 import { createMailer } from '../server/lib/mailer.js';
 import { seed } from '../server/seed.js';
 import { startTestServer, addUser } from './helpers.js';
@@ -26,17 +25,39 @@ function migrateInProcess(path) {
   });
 }
 
-test('daily digest uses exact IST start and end boundaries when the server runs in UTC', async () => {
-  const db = openDb(':memory:');
-  migrate(db);
-  const insert = db.prepare('INSERT INTO leads (name, email, message, team, created_at) VALUES (?, ?, ?, ?, ?)');
-  insert.run('Start', 'start@test.example', 'Hello', 'sales', '2026-04-30T18:30:00.000Z'); // 12:00 AM IST
-  insert.run('Early', 'early@test.example', 'Hello', 'sales', '2026-04-30T23:59:59.999Z'); // 5:29:59 AM IST
-  insert.run('End', 'end@test.example', 'Hello', 'sales', '2026-05-01T18:29:59.999Z'); // 11:59:59.999 PM IST
-  insert.run('Next day', 'next@test.example', 'Hello', 'sales', '2026-05-01T18:30:00.000Z');
-  const result = await runDigest(db, createMailer(db, { delayMs: 0 }), DAY_AFTER);
-  assert.equal(result.date, '2026-05-01');
-  assert.deepEqual(result.leads.map((lead) => lead.name), ['Start', 'Early', 'End']);
+function digestInTimezone(timeZone) {
+  return new Promise((resolve, reject) => {
+    const script = `
+      import { openDb, migrate } from './server/db.js';
+      import { runDigest } from './server/lib/digest.js';
+      import { createMailer } from './server/lib/mailer.js';
+      const db = openDb(':memory:');
+      migrate(db);
+      const insert = db.prepare('INSERT INTO leads (name, email, message, team, created_at) VALUES (?, ?, ?, ?, ?)');
+      insert.run('Start', 'start@test.example', 'Hello', 'sales', '2026-04-30T18:30:00.000Z');
+      insert.run('Early', 'early@test.example', 'Hello', 'sales', '2026-04-30T23:59:59.999Z');
+      insert.run('End', 'end@test.example', 'Hello', 'sales', '2026-05-01T18:29:59.999Z');
+      insert.run('Next day', 'next@test.example', 'Hello', 'sales', '2026-05-01T18:30:00.000Z');
+      const result = await runDigest(db, createMailer(db, { delayMs: 0 }), new Date('2026-05-02T03:30:00.000Z'));
+      console.log(JSON.stringify(result.leads.map((lead) => lead.name)));
+    `;
+    const child = spawn(process.execPath, ['--input-type=module', '--eval', script], { cwd: process.cwd(), env: { ...process.env, TZ: timeZone } });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (data) => { stdout += data; });
+    child.stderr.on('data', (data) => { stderr += data; });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code !== 0) return reject(new Error(stderr));
+      resolve(JSON.parse(stdout));
+    });
+  });
+}
+
+test('daily digest uses exact IST boundaries under UTC and Asia/Kolkata runtimes', async () => {
+  const expected = ['Start', 'Early', 'End'];
+  assert.deepEqual(await digestInTimezone('UTC'), expected);
+  assert.deepEqual(await digestInTimezone('Asia/Kolkata'), expected);
 });
 
 test('today count is derived from persisted leads after an app restart', async () => {
@@ -255,16 +276,20 @@ test('members cannot access leads assigned to another teammate', async () => {
   }
 });
 
-test('digest endpoint requires an admin and only runs once per day', async () => {
-  const t = await startTestServer({ clock: () => DAY_AFTER });
+test('digest endpoint separates scheduler and manual admin runs', async () => {
+  const secret = 'test-scheduler-secret';
+  const t = await startTestServer({ clock: () => DAY_AFTER, schedulerSecret: secret });
   addUser(t.db, { id: 1, role: 'admin', team: 'sales' });
   addUser(t.db, { id: 2, role: 'manager', team: 'sales' });
   try {
     assert.equal((await t.request('/api/internal/digest', { method: 'POST' })).status, 401);
+    assert.equal((await t.request('/api/internal/digest', { method: 'POST', headers: { 'x-digest-scheduler-secret': 'wrong' } })).status, 401);
     assert.equal((await t.request('/api/internal/digest', { method: 'POST', userId: 2 })).status, 403);
+    assert.equal((await t.request('/api/internal/digest', { method: 'POST', headers: { 'x-digest-scheduler-secret': secret } })).status, 200);
+    assert.equal((await t.request('/api/internal/digest', { method: 'POST', headers: { 'x-digest-scheduler-secret': secret } })).status, 409);
     assert.equal((await t.request('/api/internal/digest', { method: 'POST', userId: 1 })).status, 200);
     assert.equal((await t.request('/api/internal/digest', { method: 'POST', userId: 1 })).status, 409);
-    assert.equal(t.db.prepare('SELECT COUNT(*) AS count FROM outbox').get().count, 1);
+    assert.equal(t.db.prepare('SELECT COUNT(*) AS count FROM outbox').get().count, 2);
   } finally {
     await t.close();
   }
@@ -297,7 +322,7 @@ test('concurrent migration processes apply each migration only once', async () =
   try {
     await Promise.all([migrateInProcess(path), migrateInProcess(path)]);
     db = openDb(path);
-    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM schema_migrations').get().count, 8);
+    assert.equal(db.prepare('SELECT COUNT(*) AS count FROM schema_migrations').get().count, 9);
   } finally {
     db?.close();
     await rm(directory, { recursive: true, force: true });
