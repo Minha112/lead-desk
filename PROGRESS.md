@@ -19,3 +19,10 @@
 ## Scope status
 
 All six reported defects have been fixed with regression coverage. Added forward-only migrations `004` and `005`; the local database has both applied. See `INCIDENTS.md` for root causes, changed files, and verification.
+
+## Audit follow-up
+
+- Confirmed and fixed fresh-seed note visibility, retry-safe thank-you delivery, UTC/IST boundary coverage, complete N+1 query measurement, digest authorization, field-type validation, and concurrent migration locking.
+- Added migrations `006_lead_delivery_state.sql`, `007_digest_runs.sql`, and `008_outbox_idempotency.sql`; final migration check reports no pending work.
+- Added opt-in `limit`/`offset` pagination without changing the default leads-list response.
+- Final verification: 20 tests passed, a fresh temporary seed produced 5 users/400 leads/399 notes with populated note content, production build passed, and npm audit found 0 vulnerabilities.

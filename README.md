@@ -75,5 +75,6 @@ Add a new numbered file to `server/migrations/`. The runner records each applied
 - Lambda runs several copies of the API at the same time and routes each request to any of them. Copies that sit idle are frozen and later shut down.
 - The database is a hosted SQLite service. Every query is a network round trip of about 10 ms.
 - A scheduler calls `POST /api/internal/digest` every day at 9:00 AM IST.
+- The digest endpoint requires an admin user (`x-user-id` in this demo) and allows one run per IST day.
 - The enquiry form is embedded on several client websites. Mobile users on slow connections often tap Send more than once.
 - Migrations `001` to `003` have all been applied in production.

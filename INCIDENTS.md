@@ -3,10 +3,10 @@
 ## 1. Missing late-night leads
 
 - **Symptom:** The daily summary omitted leads submitted late in the prior IST day.
-- **Investigation and root cause:** `digestWindow` constructed its start time without an offset, while its end time used `+05:30`. On a non-IST host, the resulting range began at host-local midnight and excluded the first 5.5 hours of the IST day.
+- **Investigation and root cause:** `digestWindow` constructed its start time without an offset, while its end time used `+05:30`. In the UTC-based server runtime, `YYYY-MM-DDT00:00:00` meant UTC midnight instead of IST midnight. The correct window starts at 18:30 UTC on the previous calendar day, so leads from 12:00 AM through 5:29:59 AM IST were excluded by the original query.
 - **Files/functions:** `server/lib/digest.js`, new `server/lib/time.js`.
 - **Solution:** `istDayWindow` now creates both bounds at IST midnight and uses an exclusive next-midnight end boundary. The digest uses yesterday's shared window.
-- **Regression/verification:** `daily digest includes leads submitted late in the previous IST day`; passes.
+- **Regression/verification:** `daily digest uses exact IST start and end boundaries when the server runs in UTC` covers the exact start, early-morning, final-millisecond, and next-day boundaries; passes.
 
 ## 2. Today's counter resetting
 
@@ -22,7 +22,7 @@
 - **Investigation and root cause:** The route selected leads, then issued one owner query and one notes-count query for every result (N+1 queries).
 - **Files/functions:** `server/app.js` (`GET /api/leads`), `server/migrations/005_lead_indexes_and_submission_id.sql`.
 - **Solution:** One joined, grouped query supplies owner names and note counts. Added indexes for team/date, date, and note lead IDs.
-- **Regression/verification:** `lead list uses one joined query and returns owner and note counts`; passes.
+- **Regression/verification:** `lead list avoids the original N+1 database queries` counts every prepared query during a request (two: authentication plus the joined query); passes.
 
 ## 4. Cross-team lead visibility
 
@@ -43,11 +43,18 @@
 ## 6. Duplicate leads and thank-you messages
 
 - **Symptom:** Repeated form submissions created multiple leads and multiple thank-you messages.
-- **Investigation and root cause:** `submission_id` was stored but not unique or checked; email was sent before persistence, allowing concurrent retries to send repeatedly.
-- **Files/functions:** `server/app.js` (`POST /api/leads`), `server/migrations/005_lead_indexes_and_submission_id.sql`.
-- **Solution:** Added a partial unique submission-ID index and insert-or-ignore handling; only a new insert sends mail. Existing duplicate historical IDs are safely retained as leads, with duplicate idempotency keys cleared before the index is created.
-- **Regression/verification:** `submission ID migration preserves duplicate historical leads` and `repeated submission IDs create one lead and one thank-you message`; pass.
+- **Investigation and root cause:** `submission_id` was stored but not unique or checked; email was sent before persistence, allowing concurrent retries to send repeatedly. The first remediation persisted the lead first, but a mail failure then caused a retry to be treated as a completed duplicate without retrying delivery.
+- **Files/functions:** `server/app.js` (`POST /api/leads`), `server/lib/mailer.js`, and migrations `005`, `006`, and `008`.
+- **Solution:** Added a partial unique submission-ID index, durable delivery state, a short delivery claim, and an idempotent local outbox key. A failed delivery clears its claim and returns 503; the same, unchanged submission retries delivery. Completed submissions return a duplicate response without another send, concurrent calls return 202 while delivery is in progress, and changed details with a reused ID return 409.
+- **Regression/verification:** `submission ID migration preserves duplicate historical leads`, `repeated submission IDs create one lead and one thank-you message`, `failed thank-you delivery can be retried without duplicate leads or successful emails`, `submission IDs reject edited resubmissions instead of silently losing changes`, and `local outbox honors mail idempotency keys`; pass.
+
+## Follow-up hardening
+
+- **Fresh seed notes:** `seed.js` now writes both legacy `body` and application-read `content`; `fresh migrations and seed produce notes visible through the API` passes.
+- **Digest authorization:** `POST /api/internal/digest` now requires an authenticated admin and records a daily run in `digest_runs`, preventing repeated generation. `digest endpoint requires an admin and only runs once per day` passes.
+- **Input and list safety:** lead and note fields reject invalid types with 400 responses. Optional `limit` (1–100) and `offset` pagination preserve the legacy unpaginated response by default.
+- **Migration reliability:** the runner uses `BEGIN IMMEDIATE` with a SQLite busy timeout, and reloads migration state inside the lock. `concurrent migration processes apply each migration only once` passes.
 
 ## Final verification
 
-`node --test test/*.test.js`: 11 passed, 0 failed. The package test script now targets the same test files, restoring `npm test` compatibility with Node 24.
+`npm.cmd test`: 20 passed, 0 failed. Fresh seeding produced 5 users, 400 leads, and 399 notes with non-empty `content`; migrations had no pending work; the production build passed; and `npm audit --omit=dev --audit-level=high` found 0 vulnerabilities.

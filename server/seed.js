@@ -1,12 +1,5 @@
 import { openDb, migrate } from './db.js';
-
-const db = openDb(process.env.DB_PATH || 'data/lead-desk.db');
-migrate(db);
-
-if (db.prepare('SELECT COUNT(*) AS n FROM users').get().n > 0) {
-  console.log('Database already has data. Delete data/lead-desk.db to reseed.');
-  process.exit(0);
-}
+import { fileURLToPath } from 'node:url';
 
 const users = [
   [1, 'Asha Rao', 'asha@leaddesk.example', 'admin', 'sales'],
@@ -15,9 +8,6 @@ const users = [
   [4, 'Kabir Singh', 'kabir@leaddesk.example', 'member', 'sales'],
   [5, 'Neha Iyer', 'neha@leaddesk.example', 'member', 'accounts'],
 ];
-const insertUser = db.prepare('INSERT INTO users (id, name, email, role, team) VALUES (?, ?, ?, ?, ?)');
-for (const u of users) insertUser.run(...u);
-
 const firstNames = ['Aarav', 'Diya', 'Ishaan', 'Kavya', 'Rohan', 'Sara', 'Vikram', 'Zoya', 'Arjun', 'Anika'];
 const lastNames = ['Kapoor', 'Nair', 'Joshi', 'Desai', 'Bose', 'Reddy', 'Malhotra', 'Pillai'];
 const messages = [
@@ -29,30 +19,42 @@ const messages = [
   'Our payment did not go through, can you check?',
 ];
 
-const insertLead = db.prepare(
-  'INSERT INTO leads (name, email, phone, message, team, owner_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-);
-const insertNote = db.prepare('INSERT INTO notes (lead_id, author_id, body, created_at) VALUES (?, ?, ?, ?)');
+export function seed(db, now = Date.now()) {
+  if (db.prepare('SELECT COUNT(*) AS n FROM users').get().n > 0) return false;
 
-const now = Date.now();
-for (let i = 0; i < 400; i++) {
-  const first = firstNames[i % firstNames.length];
-  const last = lastNames[(i * 7) % lastNames.length];
-  const team = i % 3 === 0 ? 'accounts' : 'sales';
-  const owners = team === 'sales' ? [2, 4, null] : [3, 5, null];
-  const created = new Date(now - i * 97 * 60 * 1000).toISOString();
-  const { lastInsertRowid } = insertLead.run(
-    `${first} ${last}`,
-    `${first}.${last}${i}@mail.example`.toLowerCase(),
-    `98${String(10000000 + i * 7919).slice(0, 8)}`,
-    messages[i % messages.length],
-    team,
-    owners[i % owners.length],
-    created,
+  const insertUser = db.prepare('INSERT INTO users (id, name, email, role, team) VALUES (?, ?, ?, ?, ?)');
+  for (const u of users) insertUser.run(...u);
+  const insertLead = db.prepare(
+    'INSERT INTO leads (name, email, phone, message, team, owner_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
   );
-  for (let n = 0; n < i % 3; n++) {
-    insertNote.run(lastInsertRowid, team === 'sales' ? 2 : 3, `Follow-up ${n + 1}: called, waiting on a reply.`, created);
+  const insertNote = db.prepare('INSERT INTO notes (lead_id, author_id, body, content, created_at) VALUES (?, ?, ?, ?, ?);');
+
+  for (let i = 0; i < 400; i++) {
+    const first = firstNames[i % firstNames.length];
+    const last = lastNames[(i * 7) % lastNames.length];
+    const team = i % 3 === 0 ? 'accounts' : 'sales';
+    const owners = team === 'sales' ? [2, 4, null] : [3, 5, null];
+    const created = new Date(now - i * 97 * 60 * 1000).toISOString();
+    const { lastInsertRowid } = insertLead.run(
+      `${first} ${last}`,
+      `${first}.${last}${i}@mail.example`.toLowerCase(),
+      `98${String(10000000 + i * 7919).slice(0, 8)}`,
+      messages[i % messages.length],
+      team,
+      owners[i % owners.length],
+      created,
+    );
+    for (let n = 0; n < i % 3; n++) {
+      const text = `Follow-up ${n + 1}: called, waiting on a reply.`;
+      insertNote.run(lastInsertRowid, team === 'sales' ? 2 : 3, text, text, created);
+    }
   }
+  return true;
 }
 
-console.log('Seeded 5 users and 400 leads.');
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const db = openDb(process.env.DB_PATH || 'data/lead-desk.db');
+  migrate(db);
+  if (seed(db)) console.log('Seeded 5 users and 400 leads.');
+  else console.log('Database already has data. Delete data/lead-desk.db to reseed.');
+}
