@@ -52,6 +52,7 @@
 
 - **Fresh seed notes:** `seed.js` now writes both legacy `body` and application-read `content`; `fresh migrations and seed produce notes visible through the API` passes.
 - **Digest authorization:** `POST /api/internal/digest` accepts either the server-only `x-digest-scheduler-secret` or a signed-in demo admin. `digest_runs` now keys by date and run type, so one scheduled run and one manual admin run are allowed per IST day. `digest endpoint separates scheduler and manual admin runs` passes.
+- **Scheduler deployment requirement:** The server must have `DIGEST_SCHEDULER_SECRET` configured as an environment variable. The external scheduler must send its value in the `x-digest-scheduler-secret` HTTP header. Without this configuration, scheduled digest requests return HTTP 401 and no summary email is sent.
 - **Input and list safety:** lead and note fields reject invalid types with 400 responses. Optional `limit` (1–100) and `offset` pagination preserve the legacy unpaginated response by default.
 - **Migration reliability:** the runner uses `BEGIN IMMEDIATE` with a SQLite busy timeout, and reloads migration state inside the lock. `concurrent migration processes apply each migration only once` passes.
 
