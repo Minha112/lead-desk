@@ -5,7 +5,7 @@
 - Reviewed the README, package scripts, and project layout.
 - Installed the lockfile-pinned dependencies with `npm.cmd ci` (128 packages; no dependency upgrades).
 - Initialized the local SQLite database with `npm.cmd run seed`: 5 users and 400 leads.
-- Confirmed migration status with `npm.cmd run migrate`: no pending migrations. Applied migrations are `001_init.sql`, `002_notes.sql`, and `003_notes_content.sql`.
+- Confirmed the initial migration status: `001_init.sql`, `002_notes.sql`, and `003_notes_content.sql` were applied. The later defect-fix migration run applied `004_backfill_notes_content.sql` and `005_lead_indexes_and_submission_id.sql`; the final check reports no pending migrations.
 - Started the API and Vite frontend temporarily and confirmed `GET /api/health` returned `200 {"ok":true}` and `http://127.0.0.1:5173` returned `200`. Both verification processes were stopped afterward.
 - Ran the test files explicitly: `node --test test/*.test.js` — 4 passed, 0 failed.
 
